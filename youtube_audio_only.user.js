@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Audio Only
 // @namespace    http://tampermonkey.net/
-// @version      4.1
+// @version      4.2
 // @description  Audio-only mode with UI alignment (bandwidth savings coming soon)
 // @author       YourName
 // @match        https://www.youtube.com/*
@@ -9,13 +9,15 @@
 // @grant        unsafeWindow
 // @grant        GM_addStyle
 // @run-at       document-idle
-// @updateURL    https://github.com/atishramkhe/Youtube-audio-only/raw/main/youtube_audio_only.user.js
-// @downloadURL  https://github.com/atishramkhe/Youtube-audio-only/raw/main/youtube_audio_only.user.js
+// @updateURL    https://github.com/atishramkhe/Youtube-audio-only/raw/refs/heads/main/youtube_audio_only.user.js
+// @downloadURL  https://github.com/atishramkhe/Youtube-audio-only/raw/refs/heads/main/youtube_audio_only.user.js
 // ==/UserScript==
-
 
 (function() {
     'use strict';
+
+    const YT_THUMBNAIL_ID = 'yt-audio-only-thumb';
+    const YT_HTML_MAIN_VIDEO = 'video.html5-main-video';
 
     // Add our styles with perfect alignment
     GM_addStyle(`
@@ -93,6 +95,61 @@
         }
     }
 
+    // --- Thumbnail overlay helpers ---
+
+    async function getBestThumbnailUrl(videoId) {
+        const maxresUrl = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`;
+        const hqUrl     = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+
+        const img = new window.Image();
+        img.src = maxresUrl;
+
+        return new Promise((resolve) => {
+            img.onload = function() {
+                // Copilot says: The check for >320x180 filters out YouTube's placeholder.
+                if (img.naturalWidth > 320 && img.naturalHeight > 180) {
+                    resolve(maxresUrl);
+                } else {
+                    resolve(hqUrl);
+                }
+            };
+            img.onerror = function() {
+                resolve(hqUrl);
+            };
+        });
+    }
+
+    async function showThumbnail() {
+        const video = document.querySelector(YT_HTML_MAIN_VIDEO);
+        if (!video) return;
+
+        removeThumbnail();
+
+        const videoId = getCurrentVideoId();
+        if (!videoId) return;
+
+        const thumbUrl = await getBestThumbnailUrl(videoId);
+
+        const img = document.createElement('img');
+        img.src = thumbUrl;
+        img.id = YT_THUMBNAIL_ID;
+        img.style.position = 'absolute';
+        img.style.top = video.offsetTop + "px";
+        img.style.left = video.offsetLeft + "px";
+        img.style.width = video.offsetWidth + "px";
+        img.style.height = video.offsetHeight + "px";
+        img.style.objectFit = 'cover';
+        img.style.zIndex = 1000;
+        img.style.transition = 'opacity 0.2s';
+
+        video.parentNode.appendChild(img);
+    }
+
+    function removeThumbnail() {
+        const thumb = document.getElementById(YT_THUMBNAIL_ID);
+        if (thumb) thumb.parentNode.removeChild(thumb);
+    }
+
     // Toggle between modes
     function toggleTrueAudioMode() {
         audioOnlyMode = !audioOnlyMode;
@@ -120,12 +177,13 @@
         interceptQualityChanges(true);
 
         // 3. Reduce video processing
-        const video = document.querySelector('video.html5-main-video');
+        const video = document.querySelector(YT_HTML_MAIN_VIDEO);
         if (video) {
             video.style.opacity = '0';
             video.style.pointerEvents = 'none';
             video.pause(); // Reduces processing
             setTimeout(() => video.play(), 50); // Audio continues
+            showThumbnail();
         }
 
         // 4. Monitor for video changes
@@ -140,11 +198,12 @@
             player.setPlaybackQuality(originalQuality);
         }
 
-        const video = document.querySelector('video.html5-main-video');
+        const video = document.querySelector(YT_HTML_MAIN_VIDEO);
         if (video) {
             video.style.opacity = '1';
             video.style.pointerEvents = 'auto';
             video.play();
+            removeThumbnail();
         }
 
         stopVideoObserver();
@@ -170,7 +229,7 @@
         stopVideoObserver();
 
         videoObserver = new MutationObserver(mutations => {
-            const video = document.querySelector('video.html5-main-video');
+            const video = document.querySelector(YT_HTML_MAIN_VIDEO);
             if (video && audioOnlyMode) {
                 video.style.opacity = '0';
                 video.style.pointerEvents = 'none';
